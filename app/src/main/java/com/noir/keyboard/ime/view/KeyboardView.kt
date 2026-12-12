@@ -67,6 +67,10 @@ class KeyboardView(context: Context) : View(context) {
     private var shimmer = false
     private var swipeFraction = 0.26f
     private var longPressMs = 300L
+    private var leftFraction = 0.26f
+    private var upRows = 1.2f
+    private var cursorStepDp = 11f
+    private var spaceHoldMs = 350L
     private var rightFlick = false
     private var downFlick = false
     private var cursorMode = false
@@ -169,6 +173,26 @@ class KeyboardView(context: Context) : View(context) {
             Level.S -> 250L
             Level.M -> 400L
             Level.L -> 600L
+        }
+        leftFraction = when (cfg.swipeLeftLength) {
+            Level.S -> 0.16f
+            Level.M -> 0.26f
+            Level.L -> 0.38f
+        }
+        upRows = when (cfg.swipeUpLength) {
+            Level.S -> 0.8f
+            Level.M -> 1.2f
+            Level.L -> 1.7f
+        }
+        cursorStepDp = when (cfg.cursorSpeed) {
+            Level.S -> 16f
+            Level.M -> 11f
+            Level.L -> 6f
+        }
+        spaceHoldMs = when (cfg.spaceHoldTime) {
+            Level.S -> 200L
+            Level.M -> 350L
+            Level.L -> 550L
         }
         rightFlick = cfg.swipeRightSpace || cfg.minimal
         downFlick = cfg.minimal
@@ -520,7 +544,7 @@ class KeyboardView(context: Context) : View(context) {
         when {
             k.code == KeyCode.DELETE -> uiHandler.postDelayed(repeatRunnable, 400)
             k.popup.isNotEmpty() || k.code == KeyCode.EMOJI || k.code == KeyCode.SPACE ->
-                uiHandler.postDelayed(longPressRunnable, longPressMs)
+                uiHandler.postDelayed(longPressRunnable, if (k.code == KeyCode.SPACE) spaceHoldMs else longPressMs)
         }
         invalidate()
     }
@@ -544,7 +568,7 @@ class KeyboardView(context: Context) : View(context) {
         }
         if (k.code == KeyCode.SPACE) {
             if (cursorMode) {
-                val stepPx = dp(11f)
+                val stepPx = dp(cursorStepDp)
                 while (abs(x - spaceAnchorX) >= stepPx) {
                     val dir = if (x > spaceAnchorX) 1 else -1
                     listener?.onCursorMove(dir)
@@ -601,11 +625,13 @@ class KeyboardView(context: Context) : View(context) {
         val dt = SystemClock.uptimeMillis() - downTime
         val straight = pathLength > 0 && hypot(dx, dy) / pathLength > 0.85f
         val fast = dt < 350
-        if (fast && straight && adx > swipeThreshold && ady < adx * 0.6f && (dx < 0 || rightFlick)) {
+        val hThreshold = if (dx < 0) width * leftFraction else swipeThreshold
+        if (fast && straight && adx > hThreshold && ady < adx * 0.6f && (dx < 0 || rightFlick)) {
             listener?.onFlick(if (dx > 0) Flick.RIGHT else Flick.LEFT)
             return
         }
-        if (fast && straight && ady > rowHeight * 1.2f && adx < ady * 0.6f && (dy < 0 || downFlick)) {
+        val vThreshold = rowHeight * (if (dy < 0) upRows else 1.2f)
+        if (fast && straight && ady > vThreshold && adx < ady * 0.6f && (dy < 0 || downFlick)) {
             listener?.onFlick(if (dy < 0) Flick.UP else Flick.DOWN)
             return
         }

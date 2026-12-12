@@ -29,6 +29,10 @@ data class KeyboardConfig(
     val longPressTime: Level,
     val swipeRightSpace: Boolean,
     val glideTyping: Boolean,
+    val swipeLeftLength: Level,
+    val swipeUpLength: Level,
+    val cursorSpeed: Level,
+    val spaceHoldTime: Level,
     val longPressSymbols: Boolean,
     val doubleSpacePeriod: Boolean,
     val autoSpacePunct: Boolean,
@@ -71,6 +75,10 @@ class Prefs(context: Context) {
     var longPressTime by EnumPref("long_press_time", Level.S, Level.values())
     var swipeRightSpace by BoolPref("swipe_right_space", false)
     var glideTyping by BoolPref("glide_typing", true)
+    var swipeLeftLength by EnumPref("swipe_left_length", Level.M, Level.values())
+    var swipeUpLength by EnumPref("swipe_up_length", Level.M, Level.values())
+    var cursorSpeed by EnumPref("cursor_speed", Level.M, Level.values())
+    var spaceHoldTime by EnumPref("space_hold_time", Level.M, Level.values())
 
     // ВВОД
     var longPressSymbols by BoolPref("long_press_symbols", true)
@@ -133,6 +141,10 @@ class Prefs(context: Context) {
         longPressTime = longPressTime,
         swipeRightSpace = swipeRightSpace,
         glideTyping = glideTyping,
+        swipeLeftLength = swipeLeftLength,
+        swipeUpLength = swipeUpLength,
+        cursorSpeed = cursorSpeed,
+        spaceHoldTime = spaceHoldTime,
         longPressSymbols = longPressSymbols,
         doubleSpacePeriod = doubleSpacePeriod,
         autoSpacePunct = autoSpacePunct,

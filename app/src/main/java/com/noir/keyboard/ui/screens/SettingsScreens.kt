@@ -88,6 +88,15 @@ fun GesturesScreen(s: SettingsState, onBack: () -> Unit) {
         SettingRow(Icons.Filled.Swipe, "Свайп влево", "Удаляет последнее написанное слово")
         SettingRow(Icons.Filled.Swipe, "Свайп вверх", "Отменяет исправление T9 (применённое или предстоящее). В минимальном режиме, если отменять нечего, — Enter")
         SettingRow(Icons.Filled.SpaceBar, "Удержание пробела", "Затем ведите пальцем влево/вправо, чтобы двигать курсор, и отпустите там, где нужно")
+        SectionLabel("Сила новых жестов")
+        ChoiceRow(Icons.Filled.Swipe, "Свайп влево (удалить слово)", "S — достаточно короткого, L — только длинный",
+            s.read { swipeLeftLength }, Level.values().toList(), { it.name }) { p.swipeLeftLength = it }
+        ChoiceRow(Icons.Filled.Swipe, "Свайп вверх (отмена T9)", "S — достаточно короткого, L — только длинный",
+            s.read { swipeUpLength }, Level.values().toList(), { it.name }) { p.swipeUpLength = it }
+        ChoiceRow(Icons.Filled.SpaceBar, "Скорость курсора", "S — медленно и точно, L — быстро",
+            s.read { cursorSpeed }, Level.values().toList(), { it.name }) { p.cursorSpeed = it }
+        ChoiceRow(Icons.Filled.TouchApp, "Время удержания пробела", "S — включается быстро, L — после долгого нажатия",
+            s.read { spaceHoldTime }, Level.values().toList(), { it.name }) { p.spaceHoldTime = it }
     }
 }
 
