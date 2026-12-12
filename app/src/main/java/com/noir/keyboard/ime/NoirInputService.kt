@@ -80,6 +80,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
 
     private val applyPrefs = Runnable {
         loadConfig()
+        if (!cfg.underlineWord) currentInputConnection?.finishComposingText()
         rebuild()
         refreshSuggestions()
     }
@@ -164,6 +165,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
         candidatesStart: Int, candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        syncUnderline(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         updateShiftFromContext()
         refreshSuggestions()
     }
@@ -316,7 +318,36 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
         return false
     }
 
+    /**
+     * Все правки текста идут через это подключение: перед правкой снимаем подчёркивание
+     * (composing), иначе commitText заменил бы подчёркнутое слово.
+     */
+    private fun inputConnection(): InputConnection? {
+        val ic = currentInputConnection ?: return null
+        if (cfg.underlineWord) ic.finishComposingText()
+        return ic
+    }
+
+    /** Подчёркивает слово под курсором (composing-регион); вызывается после каждого изменения текста. */
+    private fun syncUnderline(selStart: Int, selEnd: Int, candStart: Int, candEnd: Int) {
+        if (!cfg.underlineWord) return
+        val ic = currentInputConnection ?: return
+        val hasComposing = candStart >= 0 && candEnd > candStart
+        if (selStart != selEnd || !allowCorrections || mode != Mode.LETTERS) {
+            if (hasComposing) ic.finishComposingText()
+            return
+        }
+        val len = currentWord(ic).length
+        if (len == 0) {
+            if (hasComposing) ic.finishComposingText()
+            return
+        }
+        val start = selStart - len
+        if (start >= 0 && (candStart != start || candEnd != selStart)) ic.setComposingRegion(start, selStart)
+    }
+
     override fun onCursorMove(direction: Int) {
+        inputConnection()
         clearGlide()
         lastCorrection = null
         lastAutoSpace = false
@@ -325,7 +356,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
 
     /** Свайп вверх: отменяет исправление T9 — уже применённое или ещё предстоящее. */
     private fun cancelCorrection(): Boolean {
-        val ic = currentInputConnection ?: return false
+        val ic = inputConnection() ?: return false
         lastCorrection?.let { (orig, corr) ->
             lastCorrection = null
             val before = ic.getTextBeforeCursor(corr.length + 1, 0)?.toString()
@@ -411,7 +442,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
     }
 
     private fun handleText(text: String) {
-        val ic = currentInputConnection ?: return
+        val ic = inputConnection() ?: return
         clearGlide()
         if (text.length == 1 && text[0] in PUNCT) {
             handlePunctuation(text[0])
@@ -428,7 +459,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
     }
 
     private fun handlePunctuation(p: Char) {
-        val ic = currentInputConnection ?: return
+        val ic = inputConnection() ?: return
         clearGlide()
         if (cfg.autoCorrect && cfg.autoCorrectAfterPunct && allowCorrections) applyAutoCorrect(ic)
         val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
@@ -465,7 +496,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
     }
 
     private fun handleSpace() {
-        val ic = currentInputConnection ?: return
+        val ic = inputConnection() ?: return
         val now = SystemClock.uptimeMillis()
         val wasGlide = lastGlide != null
         clearGlide()
@@ -503,7 +534,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
     }
 
     private fun handleDelete() {
-        val ic = currentInputConnection ?: return
+        val ic = inputConnection() ?: return
         val glide = lastGlide
         if (glide != null) {
             val b = ic.getTextBeforeCursor(glide.length, 0)?.toString()
@@ -543,22 +574,40 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
     }
 
     private fun deleteWord() {
-        val ic = currentInputConnection ?: return
+        val ic = inputConnection() ?: return
         clearGlide()
-        val b = ic.getTextBeforeCursor(64, 0)?.toString() ?: return
-        if (b.isEmpty()) return
-        var i = b.length
-        while (i > 0 && b[i - 1].isWhitespace()) i--
-        while (i > 0 && isWordChar(b[i - 1])) i--
-        if (i == b.length) i = b.length - 1
-        ic.deleteSurroundingText(b.length - i, 0)
+        if (!ic.getSelectedText(0).isNullOrEmpty()) {
+            ic.commitText("", 1)
+            afterEdit()
+            return
+        }
+        val before = ic.getTextBeforeCursor(64, 0)?.toString() ?: return
+        val after = ic.getTextAfterCursor(64, 0)?.toString() ?: ""
+        if (before.isEmpty() && after.isEmpty()) return
+        val touchesWord = before.isNotEmpty() && isWordChar(before.last())
+        if (touchesWord) {
+            // курсор внутри слова или в его конце: удаляем слово целиком
+            var start = before.length
+            while (start > 0 && isWordChar(before[start - 1])) start--
+            var end = 0
+            while (end < after.length && isWordChar(after[end])) end++
+            ic.deleteSurroundingText(before.length - start, end)
+        } else {
+            // курсор после пробела/знака: удаляем предыдущее слово
+            var i = before.length
+            while (i > 0 && before[i - 1].isWhitespace()) i--
+            while (i > 0 && isWordChar(before[i - 1])) i--
+            if (i == before.length) i = before.length - 1
+            if (i < 0) return
+            ic.deleteSurroundingText(before.length - i, 0)
+        }
         lastAutoSpace = false
         lastCorrection = null
         afterEdit()
     }
 
     private fun handleEnter() {
-        val ic = currentInputConnection ?: return
+        val ic = inputConnection() ?: return
         clearGlide()
         if (cfg.autoCorrect && allowCorrections && lastGlide == null) {
             val word = currentWord(ic)
@@ -597,7 +646,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
     // ---------------------------------------------------------------- glide & suggestions
 
     override fun onGlide(path: String) {
-        val ic = currentInputConnection ?: return
+        val ic = inputConnection() ?: return
         val candidates = engine.decodeGlide(lang, path, 4)
         if (candidates.isEmpty()) {
             handleText(path.first().toString())
@@ -621,7 +670,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
     }
 
     override fun onSuggestionClick(index: Int) {
-        val ic = currentInputConnection ?: return
+        val ic = inputConnection() ?: return
         val strip = toolbarView?.strip ?: return
         val text = strip.slots.getOrNull(index) ?: return
         feedback.perform(KeyCode.CHAR, cfg)

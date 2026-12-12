@@ -37,6 +37,7 @@ data class KeyboardConfig(
     val doubleSpacePeriod: Boolean,
     val autoSpacePunct: Boolean,
     val caseAwareLayout: Boolean,
+    val underlineWord: Boolean,
     val autoCorrect: Boolean,
     val autoCorrectAfterPunct: Boolean,
     val autoCapitalize: Boolean,
@@ -85,6 +86,7 @@ class Prefs(context: Context) {
     var doubleSpacePeriod by BoolPref("double_space_period", false)
     var autoSpacePunct by BoolPref("auto_space_punct", true)
     var caseAwareLayout by BoolPref("case_aware_layout", true)
+    var underlineWord by BoolPref("underline_word", true)
 
     // СЛОВАРЬ
     var autoCorrect by BoolPref("auto_correct", true)
@@ -149,6 +151,7 @@ class Prefs(context: Context) {
         doubleSpacePeriod = doubleSpacePeriod,
         autoSpacePunct = autoSpacePunct,
         caseAwareLayout = caseAwareLayout,
+        underlineWord = underlineWord,
         autoCorrect = autoCorrect,
         autoCorrectAfterPunct = autoCorrectAfterPunct,
         autoCapitalize = autoCapitalize,

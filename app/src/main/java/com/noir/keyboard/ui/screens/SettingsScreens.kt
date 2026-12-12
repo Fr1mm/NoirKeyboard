@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.FontDownload
 import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Height
@@ -112,6 +113,8 @@ fun InputScreen(s: SettingsState, onBack: () -> Unit) {
             s.read { autoSpacePunct }) { p.autoSpacePunct = it }
         ToggleRow(Icons.Filled.TextFields, "Раскладка с учетом регистра", null,
             s.read { caseAwareLayout }) { p.caseAwareLayout = it }
+        ToggleRow(Icons.Filled.FormatUnderlined, "Подчёркивать вводимое слово", "Слово, которое вы сейчас пишете, подчёркивается",
+            s.read { underlineWord }) { p.underlineWord = it }
     }
 }
 
