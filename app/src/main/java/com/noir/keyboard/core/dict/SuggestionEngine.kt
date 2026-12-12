@@ -1,6 +1,7 @@
 package com.noir.keyboard.core.dict
 
 import com.noir.keyboard.core.lang.Language
+import com.noir.keyboard.core.settings.Level
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ln
@@ -23,20 +24,42 @@ data class SuggestionStrip(
     }
 }
 
-/** Подсказки, автокоррекция, предсказание следующего слова и распознавание свайп-ввода. */
+/**
+ * Подсказки, автокоррекция, предсказание и свайп-ввод. Потокобезопасен:
+ * подсказки считаются в фоне, автозамена — в основном потоке.
+ */
 class SuggestionEngine {
 
     companion object {
         const val USER_MIN = 2
         private const val USER_WEIGHT = 15_000.0
-        private const val MIN_CORRECTION_FREQ = 40
+        private val SCRATCH: ThreadLocal<Array<IntArray>> =
+            ThreadLocal.withInitial { Array(40) { IntArray(40) } }
+    }
+
+    /** Параметры автозамены для каждого уровня силы. */
+    private class Params(
+        val maxDist: Int,
+        val minLen: Int,
+        val minFreq: Int,
+        val skipCapitalized: Boolean,
+        val skipPrefix: Boolean,
+        val knownMin: Int,
+    )
+
+    private fun params(level: Level) = when (level) {
+        // S — осторожно: только явные опечатки в частых словах
+        Level.S -> Params(maxDist = 2, minLen = 4, minFreq = 200, skipCapitalized = true, skipPrefix = true, knownMin = 1)
+        Level.M -> Params(maxDist = 3, minLen = 3, minFreq = 40, skipCapitalized = true, skipPrefix = true, knownMin = 2)
+        // L — активно
+        Level.L -> Params(maxDist = 4, minLen = 3, minFreq = 10, skipCapitalized = false, skipPrefix = false, knownMin = 2)
     }
 
     private fun userScore(count: Int) = count * USER_WEIGHT
 
-    private fun freqOf(wl: WordList, user: Map<String, Int>, w: String): Double {
+    private fun freqOf(wl: WordList, user: Map<String, Int>, w: String, userMin: Int = USER_MIN): Double {
         val u = user[w] ?: 0
-        return maxOf(wl.frequency(w).toDouble(), if (u >= USER_MIN) userScore(u) else 0.0)
+        return maxOf(wl.frequency(w).toDouble(), if (u >= userMin) userScore(u) else 0.0)
     }
 
     private fun searchDistance(len: Int) = when {
@@ -45,36 +68,48 @@ class SuggestionEngine {
         else -> 4
     }
 
-    private fun correctionDistance(len: Int) = when {
-        len < 3 -> -1
+    private fun lengthLimit(len: Int) = when {
         len <= 4 -> 2
         len <= 7 -> 3
         else -> 4
     }
 
-    fun suggest(lang: Language, typedRaw: String, autoCorrect: Boolean, completions: Boolean): SuggestionStrip {
+    fun suggest(
+        lang: Language,
+        typedRaw: String,
+        strength: Level?,
+        completions: Boolean,
+        prev: String?,
+    ): SuggestionStrip {
         val loc = lang.locale
         val typed = typedRaw.lowercase(loc)
+        if (typed.isEmpty()) return SuggestionStrip.EMPTY
         val wl = DictionaryManager.wordList(lang.code)
         val user = DictionaryManager.userWords(lang.code)
         val scores = HashMap<String, Double>()
         fun put(w: String, s: Double) {
             if (s > (scores[w] ?: 0.0)) scores[w] = s
         }
+        fun contextBonus(w: String): Double =
+            if (prev != null && DictionaryManager.followCount(lang.code, prev, w) > 0) 3.0 else 1.0
 
         val exact = freqOf(wl, user, typed)
         if (exact > 0) put(typed, exact * 4.0)
         if (completions) {
-            wl.forEachWithPrefix(typed) { w, f -> if (w != typed) put(w, f.toDouble()) }
+            if (typed.length == 1) {
+                for (w in wl.topWithFirst(typed[0])) if (w != typed) put(w, wl.frequency(w).toDouble())
+            } else {
+                wl.forEachWithPrefix(typed) { w, f -> if (w != typed) put(w, f.toDouble() * contextBonus(w)) }
+            }
             for ((w, c) in user) {
                 if (c >= USER_MIN && w.length > typed.length && w.startsWith(typed)) put(w, userScore(c))
             }
         }
         val fuzzy = if (typed.length >= 2) fuzzyMatches(lang, wl, user, typed, searchDistance(typed.length)) else emptyList()
-        for ((w, d) in fuzzy) put(w, freqOf(wl, user, w) * 0.12.pow(d / 2.0))
+        for ((w, d) in fuzzy) put(w, freqOf(wl, user, w) * 0.12.pow(d / 2.0) * contextBonus(w))
 
         val ranked = scores.entries.sortedByDescending { it.value }.map { it.key }
-        val correction = if (autoCorrect) pickCorrection(typed, exact, fuzzy, wl, user) else null
+        val correction = strength?.let { pickCorrection(lang, typedRaw, wl, user, fuzzy, it, prev) }
         val case = { w: String -> matchCase(w, typedRaw, loc) }
 
         if (correction != null) {
@@ -89,31 +124,44 @@ class SuggestionEngine {
         return SuggestionStrip.centered(top)
     }
 
-    /** Слово для автозамены при нажатии пробела (с учётом регистра) или null. */
-    fun autoCorrection(lang: Language, typedRaw: String): String? {
+    /** Слово для автозамены (с учётом регистра) или null. [strength] задаёт осторожность. */
+    fun autoCorrection(lang: Language, typedRaw: String, strength: Level, prev: String?): String? {
         val typed = typedRaw.lowercase(lang.locale)
-        if (typed.length < 3 || typed.any { it.isDigit() }) return null
+        val p = params(strength)
+        if (typed.length < p.minLen) return null
         val wl = DictionaryManager.wordList(lang.code)
         if (wl.size == 0) return null
         val user = DictionaryManager.userWords(lang.code)
-        val exact = freqOf(wl, user, typed)
-        if (exact > 0) return null
-        val fuzzy = fuzzyMatches(lang, wl, user, typed, correctionDistance(typed.length))
-        return pickCorrection(typed, exact, fuzzy, wl, user)?.let { matchCase(it, typedRaw, lang.locale) }
+        val limit = minOf(p.maxDist, lengthLimit(typed.length))
+        val fuzzy = fuzzyMatches(lang, wl, user, typed, limit)
+        return pickCorrection(lang, typedRaw, wl, user, fuzzy, strength, prev)?.let { matchCase(it, typedRaw, lang.locale) }
     }
 
     private fun pickCorrection(
-        typed: String, exact: Double, fuzzy: List<Pair<String, Int>>, wl: WordList, user: Map<String, Int>,
+        lang: Language, typedRaw: String, wl: WordList, user: Map<String, Int>,
+        fuzzy: List<Pair<String, Int>>, strength: Level, prev: String?,
     ): String? {
-        val limit = correctionDistance(typed.length)
-        if (limit < 0 || exact > 0) return null
+        val p = params(strength)
+        val typed = typedRaw.lowercase(lang.locale)
+        if (typed.length < p.minLen) return null
+        if (typed.any { it.isDigit() || it == '\'' || it == '’' || it == '-' }) return null
+        // имена, аббревиатуры, CamelCase
+        if (typedRaw.drop(1).any { it.isUpperCase() }) return null
+        if (p.skipCapitalized && typedRaw[0].isUpperCase()) return null
+        if (freqOf(wl, user, typed, p.knownMin) > 0) return null
+        if (p.skipPrefix && wl.hasLongerWithPrefix(typed)) return null
+        // слово уже встречалось в этом контексте у пользователя
+        if (prev != null && DictionaryManager.followCount(lang.code, prev, typed) > 0) return null
+
+        val limit = minOf(p.maxDist, lengthLimit(typed.length))
         var best: String? = null
         var bestScore = 0.0
         for ((w, d) in fuzzy) {
             if (d > limit || w == typed) continue
             val f = freqOf(wl, user, w)
-            if (f < MIN_CORRECTION_FREQ) continue
-            val s = f * 0.12.pow(d / 2.0)
+            if (f < p.minFreq) continue
+            var s = f * 0.12.pow(d / 2.0)
+            if (prev != null && DictionaryManager.followCount(lang.code, prev, w) > 0) s *= 3.0
             if (s > bestScore) {
                 bestScore = s
                 best = w
@@ -131,17 +179,17 @@ class SuggestionEngine {
         firsts += f0
         lang.neighbors[f0]?.let { firsts.addAll(it) }
         lang.alternates[f0]?.forEach { firsts += it }
+        val minLen = typed.length - 2
+        val maxLen = typed.length + 2
         for (c in firsts) {
-            wl.forEachWithPrefix(c.toString()) { w, _ ->
-                if (abs(w.length - typed.length) <= 2) {
-                    val d = distance(typed, w, lang, maxD)
-                    if (d <= maxD) result += w to d
-                }
+            wl.forEachCandidate(c, minLen, maxLen) { w, _ ->
+                val d = distance(typed, w, lang, maxD)
+                if (d <= maxD) result += w to d
             }
         }
         for ((w, cnt) in user) {
             if (cnt >= USER_MIN && w.isNotEmpty() && w[0] in firsts && !wl.contains(w) &&
-                abs(w.length - typed.length) <= 2
+                w.length in minLen..maxLen
             ) {
                 val d = distance(typed, w, lang, maxD)
                 if (d <= maxD) result += w to d
@@ -157,8 +205,8 @@ class SuggestionEngine {
     fun distance(a: String, b: String, lang: Language, max: Int): Int {
         val n = a.length
         val m = b.length
-        if (abs(n - m) * 2 > max) return max + 1
-        val d = Array(n + 1) { IntArray(m + 1) }
+        if (abs(n - m) * 2 > max || n > 38 || m > 38) return max + 1
+        val d = SCRATCH.get()!!
         for (i in 0..n) d[i][0] = i * 2
         for (j in 0..m) d[0][j] = j * 2
         for (i in 1..n) {
@@ -217,7 +265,7 @@ class SuggestionEngine {
         val candidates = HashMap<String, Double>()
 
         fun consider(w: String, f: Double) {
-            if (w.length < 2 || w.last() !in lastSet) return
+            if (w.length < 2 || w.length > seq.length + 2 || w.last() !in lastSet) return
             val dd = dedup(w)
             if (dd.length > seq.length || !isSubsequence(dd, seq)) return
             var s = ln(f + 1) + 7.0 * dd.length / seq.length

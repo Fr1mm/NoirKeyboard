@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.noir.keyboard.core.dict.DictionaryManager
+import com.noir.keyboard.core.settings.ExtraKey
 import com.noir.keyboard.core.settings.HeightOption
 import com.noir.keyboard.core.settings.KeyFont
 import com.noir.keyboard.core.settings.Level
@@ -66,7 +67,8 @@ fun AppearanceScreen(s: SettingsState, onBack: () -> Unit) {
             Level.values().toList(), { it.name }) { p.labelSize = it }
         ChoiceRow(Icons.Filled.FontDownload, "Шрифт клавиатуры", null, s.read { font },
             KeyFont.values().toList(), { it.name }) { p.font = it }
-        ToggleRow(Icons.Filled.TagFaces, "Кнопка смайлов", "Можно убрать — пробел станет шире", s.read { showEmojiKey }) { p.showEmojiKey = it }
+        ChoiceRow(Icons.Filled.TagFaces, "Кнопка слева от пробела", "Смайлы, микрофон, запятая, вопрос, восклицание, апостроф, тире, смена языка или ничего (пробел шире). Смайлы всегда доступны долгим нажатием на «123»",
+            s.read { extraKey }, ExtraKey.values().toList(), { it.title }) { p.extraKey = it }
         ToggleRow(Icons.Filled.TableRows, "Показать средний ряд", null, s.read { showMiddleRow }) { p.showMiddleRow = it }
         ToggleRow(Icons.Filled.AutoAwesome, "Эффект мерцания среднего ряда", null,
             s.read { middleRowShimmer }) { p.middleRowShimmer = it }
@@ -125,6 +127,9 @@ fun DictionaryScreen(s: SettingsState, onBack: () -> Unit) {
     var learned by remember { mutableIntStateOf(-1) }
     ScreenScaffold("Словарь", onBack) {
         ToggleRow(Icons.Filled.AutoFixHigh, "Автозамена", null, s.read { autoCorrect }) { p.autoCorrect = it }
+        ChoiceRow(Icons.Filled.AutoFixNormal, "Сила автозамены",
+            "S — только явные опечатки в частых словах, L — менять активно. Если слово исправили зря: свайп вверх",
+            s.read { autoCorrectStrength }, Level.values().toList(), { it.name }) { p.autoCorrectStrength = it }
         ToggleRow(Icons.Filled.AutoFixNormal, "Автозамена после знака препинания", null,
             s.read { autoCorrectAfterPunct }) { p.autoCorrectAfterPunct = it }
         ToggleRow(Icons.Filled.FormatSize, "Автокапитализация", null, s.read { autoCapitalize }) { p.autoCapitalize = it }

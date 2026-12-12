@@ -1,6 +1,7 @@
 package com.noir.keyboard.ime.keyboard
 
 import com.noir.keyboard.core.lang.Language
+import com.noir.keyboard.core.settings.ExtraKey
 import com.noir.keyboard.core.settings.KeyboardConfig
 import com.noir.keyboard.core.settings.LangSwitchMode
 
@@ -64,7 +65,7 @@ object KeyboardBuilder {
     private fun lettersBottom(units: Float, cfg: KeyboardConfig): Row {
         val keys = ArrayList<Key>()
         keys += Key(KeyCode.TO_NUMBERS, "123", weight = 1.5f)
-        if (cfg.showEmojiKey) keys += Key(KeyCode.EMOJI)
+        extraKey(cfg)?.let { keys += it }
         if (cfg.langSwitch == LangSwitchMode.GLOBE_KEY && cfg.languages.size > 1) keys += Key(KeyCode.GLOBE)
         val fixed = keys.sumOf { it.weight.toDouble() }.toFloat() + 1f + 1.5f
         keys += Key(KeyCode.SPACE, text = " ", weight = (units - fixed).coerceAtLeast(2f))
@@ -81,16 +82,30 @@ object KeyboardBuilder {
         return Key(KeyCode.CHAR, s, s, popup = popup)
     }
 
+    /** Кнопка слева от пробела — настраивается пользователем. */
+    private fun extraKey(cfg: KeyboardConfig): Key? = when (val k = cfg.extraKey) {
+        ExtraKey.EMOJI -> Key(KeyCode.EMOJI)
+        ExtraKey.MIC -> Key(KeyCode.MIC)
+        ExtraKey.GLOBE -> Key(KeyCode.GLOBE)
+        ExtraKey.NONE -> null
+        else -> {
+            val sym = k.symbol ?: ","
+            Key(KeyCode.CHAR, sym, sym, popup = PUNCTUATION.filter { it != sym })
+        }
+    }
+
+    private fun rowFull(keys: List<Key>): Row = Row(keys, 0f, units = keys.sumOf { it.weight.toDouble() }.toFloat())
+
     private fun numbers(lang: Language, cfg: KeyboardConfig): KeyboardLayout {
         val units = 10f
         val rows = ArrayList<Row>()
         rows += row(units, "1234567890".map { sym(it.toString()) })
-        rows += row(units, listOf("@", "#", lang.currency, "_", "&", "-", "+", "(", ")", "/").map { sym(it, lang) })
+        rows += rowFull(listOf("&", "/", ":", ";", "(", ")", "-", "+", lang.currency).map { sym(it, lang) })
         val third = ArrayList<Key>()
-        third += Key(KeyCode.TO_SYMBOLS, "=\\<", weight = 1.5f)
-        "*\"':;!?".forEach { third += sym(it.toString()) }
-        third += Key(KeyCode.DELETE, weight = 1.5f)
-        rows += row(units, third)
+        third += Key(KeyCode.TO_SYMBOLS, "=\\<")
+        listOf(".", ",", "?", "!", "'", "\"", "*", "#", "@").forEach { third += sym(it) }
+        third += Key(KeyCode.DELETE)
+        rows += rowFull(third)
         rows += symbolsBottom(units, lang, cfg)
         return KeyboardLayout(rows, units, Mode.NUMBERS)
     }
@@ -112,8 +127,7 @@ object KeyboardBuilder {
     private fun symbolsBottom(units: Float, lang: Language, cfg: KeyboardConfig): Row {
         val keys = ArrayList<Key>()
         keys += Key(KeyCode.TO_LETTERS, lang.modeLabel, weight = 1.5f)
-        if (cfg.showEmojiKey) keys += Key(KeyCode.EMOJI)
-        keys += Key(KeyCode.CHAR, ",", ",")
+        extraKey(cfg)?.let { keys += it }
         val fixed = keys.sumOf { it.weight.toDouble() }.toFloat() + 1f + 1.5f
         keys += Key(KeyCode.SPACE, text = " ", weight = (units - fixed).coerceAtLeast(2f))
         keys += Key(KeyCode.CHAR, ".", ".", popup = listOf("…"))

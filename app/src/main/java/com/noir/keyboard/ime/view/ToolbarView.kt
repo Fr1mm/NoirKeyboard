@@ -3,15 +3,15 @@ package com.noir.keyboard.ime.view
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
 import com.noir.keyboard.core.dict.SuggestionStrip
-import com.noir.keyboard.core.icons.IconPaths
 
-/** Верхняя строка: круглая кнопка настроек, три подсказки, «<» для закрытия панели. */
+/** Верхняя строка: «•••» (меню разделов), три подсказки-«таблетки», «<» для закрытия панели. */
 class ToolbarView(context: Context) : View(context) {
 
     interface Listener {
@@ -41,27 +41,35 @@ class ToolbarView(context: Context) : View(context) {
 
     private val density = resources.displayMetrics.density
     private fun dp(v: Float) = v * density
-    private val icons = IconPainter()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val rect = RectF()
     private var pressedSlot = -1
 
-    private val gearRight: Float get() = dp(10f) + barHeight * 0.72f + dp(8f)
+    private val dotsRight: Float get() = dp(6f) + barHeight * 0.95f
     private val closeLeft: Float get() = width - barHeight * 1.2f
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), barHeight)
     }
 
+    private fun pill(i: Int, out: RectF) {
+        val left = dotsRight
+        val right = width - dp(6f)
+        val gap = dp(8f)
+        val w = (right - left - gap * 2) / 3f
+        val l = left + i * (w + gap)
+        out.set(l, dp(3f), l + w, height - dp(3f))
+    }
+
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(0xFF000000.toInt())
         val h = height.toFloat()
         val cy = h / 2f
-        val r = h * 0.36f
-        val gx = dp(10f) + r
-        paint.color = 0xFFD9D9D9.toInt()
-        canvas.drawCircle(gx, cy, r, paint)
-        icons.draw(canvas, IconPaths.GEAR, gx, cy, r * 1.45f, 0xFF000000.toInt())
+
+        paint.style = Paint.Style.FILL
+        paint.color = if (panelOpen) 0xFFFFFFFF.toInt() else 0xFFCFCFCF.toInt()
+        for (k in 0..2) canvas.drawCircle(dp(14f) + k * dp(11f), cy, dp(3.4f), paint)
 
         if (panelOpen) {
             val cx = width - h * 0.6f
@@ -74,49 +82,43 @@ class ToolbarView(context: Context) : View(context) {
             return
         }
 
-        val left = gearRight
-        val right = width - dp(6f)
-        val slotW = (right - left) / 3f
-        textPaint.textSize = h * 0.38f
+        textPaint.textSize = h * 0.40f
         for (i in 0 until 3) {
-            val sl = left + i * slotW
-            if (i > 0) {
-                paint.color = 0xFF2A2A2A.toInt()
-                paint.strokeWidth = dp(1f)
-                canvas.drawLine(sl, h * 0.28f, sl, h * 0.72f, paint)
-            }
-            if (i == pressedSlot) {
-                paint.color = 0xFF1E1E1E.toInt()
-                canvas.drawRoundRect(sl + dp(2f), dp(4f), sl + slotW - dp(2f), h - dp(4f), dp(8f), dp(8f), paint)
-            }
             val word = strip.slots.getOrNull(i) ?: continue
+            pill(i, rect)
+            paint.color = if (i == pressedSlot) 0xFF2E2E2E.toInt() else 0xFF1C1C1C.toInt()
+            val r = rect.height() / 2f
+            canvas.drawRoundRect(rect, r, r, paint)
             val highlighted = i == strip.highlighted
             textPaint.typeface = if (highlighted) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            textPaint.color = if (highlighted) 0xFFFFFFFF.toInt() else if (i == 1) 0xFFE0E0E0.toInt() else 0xFFAFAFAF.toInt()
-            val text = TextUtils.ellipsize(word, textPaint, slotW - dp(10f), TextUtils.TruncateAt.END).toString()
-            canvas.drawText(text, sl + slotW / 2f, cy - (textPaint.ascent() + textPaint.descent()) / 2f, textPaint)
+            textPaint.color = if (highlighted) 0xFFFFFFFF.toInt() else 0xFFE0E0E0.toInt()
+            val text = TextUtils.ellipsize(word, textPaint, rect.width() - dp(24f), TextUtils.TruncateAt.END).toString()
+            canvas.drawText(text, rect.centerX(), rect.centerY() - (textPaint.ascent() + textPaint.descent()) / 2f, textPaint)
         }
     }
 
-    private fun slotAt(x: Float): Int {
-        if (panelOpen || x < gearRight) return -1
-        val slotW = (width - dp(6f) - gearRight) / 3f
-        return ((x - gearRight) / slotW).toInt().coerceIn(0, 2)
+    private fun slotAt(x: Float, y: Float): Int {
+        if (panelOpen || x < dotsRight) return -1
+        for (i in 0 until 3) {
+            pill(i, rect)
+            if (x >= rect.left - dp(4f) && x <= rect.right + dp(4f)) return i
+        }
+        return -1
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                pressedSlot = slotAt(ev.x).takeIf { it >= 0 && strip.slots.getOrNull(it) != null } ?: -1
+                pressedSlot = slotAt(ev.x, ev.y).takeIf { it >= 0 && strip.slots.getOrNull(it) != null } ?: -1
                 invalidate()
             }
             MotionEvent.ACTION_UP -> {
                 val x = ev.x
                 when {
-                    x < gearRight -> listener?.onGearClick()
+                    x < dotsRight -> listener?.onGearClick()
                     panelOpen && x > closeLeft -> listener?.onCloseClick()
                     else -> {
-                        val s = slotAt(x)
+                        val s = slotAt(x, ev.y)
                         if (s >= 0 && s == pressedSlot) listener?.onSuggestionClick(s)
                     }
                 }

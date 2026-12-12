@@ -5,7 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** Пользовательский словарь: выученные слова и пары слов (для предсказания следующего слова). */
-class UserDictionary(context: Context) : SQLiteOpenHelper(context, "user_dictionary.db", null, 1) {
+class UserDictionary(context: Context) : SQLiteOpenHelper(context, "user_dictionary.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -16,9 +16,39 @@ class UserDictionary(context: Context) : SQLiteOpenHelper(context, "user_diction
             "CREATE TABLE bigrams (lang TEXT NOT NULL, w1 TEXT NOT NULL, w2 TEXT NOT NULL, " +
                 "count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(lang, w1, w2))"
         )
+        createCorrections(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    private fun createCorrections(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS corrections (lang TEXT NOT NULL, shown TEXT NOT NULL, " +
+                "alt TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY(lang, shown))"
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createCorrections(db)
+    }
+
+    fun setCorrection(lang: String, shown: String, alt: String) {
+        writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO corrections(lang, shown, alt, ts) VALUES(?, ?, ?, ?)",
+            arrayOf<Any>(lang, shown, alt, System.currentTimeMillis())
+        )
+    }
+
+    fun loadCorrections(lang: String): Map<String, String> {
+        val db = writableDatabase
+        db.execSQL(
+            "DELETE FROM corrections WHERE rowid NOT IN " +
+                "(SELECT rowid FROM corrections ORDER BY ts DESC LIMIT 4000)"
+        )
+        val result = HashMap<String, String>()
+        db.rawQuery("SELECT shown, alt FROM corrections WHERE lang = ?", arrayOf(lang)).use { c ->
+            while (c.moveToNext()) result[c.getString(0)] = c.getString(1)
+        }
+        return result
+    }
 
     fun addWord(lang: String, word: String, weight: Int) {
         val db = writableDatabase
@@ -59,5 +89,6 @@ class UserDictionary(context: Context) : SQLiteOpenHelper(context, "user_diction
     fun clearAll() {
         writableDatabase.execSQL("DELETE FROM words")
         writableDatabase.execSQL("DELETE FROM bigrams")
+        writableDatabase.execSQL("DELETE FROM corrections")
     }
 }

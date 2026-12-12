@@ -13,6 +13,19 @@ enum class Level { S, M, L }
 
 enum class KeyFont(val title: String) { RB("Roboto"), RM("Roboto Medium"), CN("Condensed"), SR("Serif"), MN("Mono") }
 
+/** Что делает кнопка слева от пробела. */
+enum class ExtraKey(val title: String, val symbol: String? = null) {
+    EMOJI("Смайлы"),
+    MIC("Микрофон"),
+    COMMA("Запятая", ","),
+    QUESTION("Вопрос", "?"),
+    EXCLAIM("Восклицание", "!"),
+    APOSTROPHE("Апостроф", "'"),
+    DASH("Тире", "-"),
+    GLOBE("Язык"),
+    NONE("Нет"),
+}
+
 enum class LangSwitchMode(val title: String) { SWIPE_SPACE("Свайп по пробелу"), GLOBE_KEY("Кнопка языка") }
 
 /** Неизменяемый снимок настроек, который читает клавиатура. */
@@ -23,7 +36,7 @@ data class KeyboardConfig(
     val font: KeyFont,
     val labelSize: Level,
     val showMiddleRow: Boolean,
-    val showEmojiKey: Boolean,
+    val extraKey: ExtraKey,
     val middleRowShimmer: Boolean,
     val swipeLength: Level,
     val longPressTime: Level,
@@ -39,6 +52,7 @@ data class KeyboardConfig(
     val caseAwareLayout: Boolean,
     val underlineWord: Boolean,
     val autoCorrect: Boolean,
+    val autoCorrectStrength: Level,
     val autoCorrectAfterPunct: Boolean,
     val autoCapitalize: Boolean,
     val autoLearn: Boolean,
@@ -68,7 +82,7 @@ class Prefs(context: Context) {
     var font by EnumPref("font", KeyFont.RB, KeyFont.values())
     var labelSize by EnumPref("label_size", Level.M, Level.values())
     var showMiddleRow by BoolPref("show_middle_row", false)
-    var showEmojiKey by BoolPref("show_emoji_key", true)
+    var extraKey by EnumPref("extra_key", ExtraKey.EMOJI, ExtraKey.values())
     var middleRowShimmer by BoolPref("middle_row_shimmer", false)
 
     // ЖЕСТЫ
@@ -90,6 +104,7 @@ class Prefs(context: Context) {
 
     // СЛОВАРЬ
     var autoCorrect by BoolPref("auto_correct", true)
+    var autoCorrectStrength by EnumPref("auto_correct_strength", Level.S, Level.values())
     var autoCorrectAfterPunct by BoolPref("auto_correct_after_punct", false)
     var autoCapitalize by BoolPref("auto_capitalize", false)
     var autoLearn by BoolPref("auto_learn", true)
@@ -121,6 +136,18 @@ class Prefs(context: Context) {
             sp.edit().putString(KEY_CURRENT, value).apply()
         }
 
+    // Сведения о скачанных словарях
+    fun dictInfo(code: String): String? = sp.getString("dict_info_$code", null)
+    fun setDictInfo(code: String, info: String?) {
+        val e = sp.edit()
+        if (info == null) e.remove("dict_info_$code") else e.putString("dict_info_$code", info)
+        e.apply()
+    }
+    fun dictSource(code: String): String? = sp.getString("dict_src_$code", null)
+    fun setDictSource(code: String, value: String) {
+        sp.edit().putString("dict_src_$code", value).apply()
+    }
+
     fun removeLanguage(code: String) {
         val rest = languages - code
         if (rest.isEmpty()) return
@@ -137,7 +164,7 @@ class Prefs(context: Context) {
         font = font,
         labelSize = labelSize,
         showMiddleRow = showMiddleRow,
-        showEmojiKey = showEmojiKey,
+        extraKey = extraKey,
         middleRowShimmer = middleRowShimmer,
         swipeLength = swipeLength,
         longPressTime = longPressTime,
@@ -153,6 +180,7 @@ class Prefs(context: Context) {
         caseAwareLayout = caseAwareLayout,
         underlineWord = underlineWord,
         autoCorrect = autoCorrect,
+        autoCorrectStrength = autoCorrectStrength,
         autoCorrectAfterPunct = autoCorrectAfterPunct,
         autoCapitalize = autoCapitalize,
         autoLearn = autoLearn,

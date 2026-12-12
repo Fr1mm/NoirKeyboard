@@ -15,7 +15,13 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -36,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.noir.keyboard.core.dict.DictionaryDownloads
+import com.noir.keyboard.core.dict.DictPreset
+import com.noir.keyboard.core.dict.DictSource
 import com.noir.keyboard.core.dict.DictionaryManager
 import com.noir.keyboard.core.dict.DownloadState
 import com.noir.keyboard.core.lang.Language
@@ -93,11 +101,13 @@ private fun EnabledLanguageRow(
     val context = LocalContext.current
     val hasPack = DictionaryManager.hasPack(lang.code)
     var menu by remember { mutableStateOf(false) }
+    var picker by remember { mutableStateOf(false) }
+    val info = s.read { dictInfo(lang.code) }
     val running = state is DownloadState.Running
     val subtitle = when (state) {
         is DownloadState.Running -> "Загрузка словаря… ${(state.progress * 100).toInt()}%"
         is DownloadState.Failed -> "Ошибка загрузки. Нажмите, чтобы повторить"
-        else -> if (hasPack) "${lang.code.uppercase()} ${lang.nativeName} - ${lang.englishName}" else "Нажмите, чтобы обновить"
+        else -> if (hasPack) "${lang.code.uppercase()} ${lang.nativeName}" + (info?.let { " · $it" } ?: "") else "Нажмите, чтобы обновить"
     }
     Row(
         Modifier
@@ -117,6 +127,10 @@ private fun EnabledLanguageRow(
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.background(NoirColors.Surface)) {
                 DropdownMenuItem(
+                    text = { Text("Выбрать словарь…", color = NoirColors.Text) },
+                    onClick = { menu = false; picker = true },
+                )
+                DropdownMenuItem(
                     text = { Text("Обновить словарь", color = NoirColors.Text) },
                     onClick = { menu = false; DictionaryDownloads.start(context, lang.code) },
                 )
@@ -132,12 +146,83 @@ private fun EnabledLanguageRow(
                     onClick = {
                         menu = false
                         s.prefs.removeLanguage(lang.code)
+                        s.prefs.setDictInfo(lang.code, null)
                         DictionaryManager.deletePack(lang.code)
                     },
                 )
             }
         }
     }
+    if (picker) DictionaryPickerDialog(lang) { picker = false }
+}
+
+@Composable
+private fun DictionaryPickerDialog(lang: Language, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var preset by remember { mutableStateOf<DictPreset?>(DictPreset.STANDARD) }
+    var url by remember { mutableStateOf("") }
+    val radioColors = RadioButtonDefaults.colors(
+        selectedColor = NoirColors.Text, unselectedColor = NoirColors.Dim,
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = NoirColors.Surface,
+        title = { Text("Словарь: ${lang.nameRu}", color = NoirColors.Text) },
+        text = {
+            Column {
+                DictPreset.values().forEach { p ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { preset = p },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = preset == p, onClick = { preset = p }, colors = radioColors)
+                        Text(p.title, color = NoirColors.Text, fontSize = 16.sp)
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().clickable { preset = null },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = preset == null, onClick = { preset = null }, colors = radioColors)
+                    Text("Свой словарь по ссылке", color = NoirColors.Text, fontSize = 16.sp)
+                }
+                if (preset == null) {
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        singleLine = true,
+                        placeholder = { Text("https://…/words.txt", color = NoirColors.Dim) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = NoirColors.Text,
+                            unfocusedTextColor = NoirColors.Text,
+                            focusedBorderColor = NoirColors.Header,
+                            unfocusedBorderColor = Color(0xFF3A3A3A),
+                            cursorColor = NoirColors.Text,
+                        ),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                    Text(
+                        "Текстовый файл: одно слово в строке (или «слово частота»), самые частые — сверху.",
+                        color = NoirColors.SubText, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp),
+                    )
+                } else {
+                    Text(
+                        "Расширенный словарь точнее исправляет опечатки и реже заменяет редкие слова, но занимает больше памяти.",
+                        color = NoirColors.SubText, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val p = preset
+                val source = if (p != null) DictSource.Preset(p) else DictSource.Custom(url.trim())
+                DictionaryDownloads.start(context, lang.code, source)
+                onDismiss()
+            }) { Text("Скачать", color = NoirColors.Text) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена", color = NoirColors.SubText) } },
+    )
 }
 
 @Composable

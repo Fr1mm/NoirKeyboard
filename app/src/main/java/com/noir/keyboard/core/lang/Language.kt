@@ -27,7 +27,7 @@ class Language(
     val currency: String = "€",
 ) {
     val locale: Locale = Locale.forLanguageTag(code)
-    val modeLabel: String get() = if (cyrillic) "АБВ" else "ABC"
+    val modeLabel: String get() = if (cyrillic) "абв" else "abc"
     val alternates: Map<Char, String> = if (cyrillic) CYRILLIC_ALTERNATES else LATIN_ALTERNATES
 
     /** Соседние клавиши — для автокоррекции с учётом «промахов» пальцем. */

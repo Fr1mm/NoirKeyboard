@@ -22,6 +22,7 @@ import com.noir.keyboard.core.lang.Language
 import com.noir.keyboard.core.lang.LanguageRegistry
 import com.noir.keyboard.core.settings.KeyboardConfig
 import com.noir.keyboard.core.settings.LangSwitchMode
+import com.noir.keyboard.core.settings.Level
 import com.noir.keyboard.core.settings.Prefs
 import com.noir.keyboard.core.settings.Section
 import com.noir.keyboard.ime.keyboard.EmojiData
@@ -33,6 +34,8 @@ import com.noir.keyboard.ime.view.KeyboardView
 import com.noir.keyboard.ime.view.PanelView
 import com.noir.keyboard.ime.view.ToolbarView
 import com.noir.keyboard.ui.MainActivity
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Системная клавиатура. Хранит состояние ввода (shift, режим, язык) и реализует
@@ -77,6 +80,17 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
     private var lastGlide: String? = null
     private var glideAlternatives: List<String> = emptyList()
     private var skipCorrectionWord: String? = null
+    private var lastLetterTime = 0L
+
+    // Кеш текста вокруг курсора: чтобы не делать десяток IPC-запросов на каждое нажатие
+    private var cachedBefore: String? = null
+    private var cachedAfter: String? = null
+    private var selStart = 0
+    private var selEnd = 0
+
+    // Подсказки считаются в фоне, чтобы клавиатура не подлагивала
+    private val suggestExecutor = Executors.newSingleThreadExecutor()
+    private var suggestSeq = 0
 
     private val applyPrefs = Runnable {
         loadConfig()
@@ -107,6 +121,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
         prefs.sp.unregisterOnSharedPreferenceChangeListener(prefsListener)
         DictionaryManager.removeListener(dictListener)
         uiHandler.removeCallbacksAndMessages(null)
+        suggestExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -137,6 +152,9 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         window?.window?.navigationBarColor = Color.BLACK
+        selStart = maxOf(0, info.initialSelStart)
+        selEnd = maxOf(0, info.initialSelEnd)
+        invalidateText()
         loadConfig()
         analyzeEditor(info)
         if (!restarting) {
@@ -165,6 +183,9 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
         candidatesStart: Int, candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        selStart = newSelStart
+        selEnd = newSelEnd
+        invalidateText()
         syncUnderline(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         updateShiftFromContext()
         refreshSuggestions()
@@ -278,6 +299,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
             KeyCode.TO_LETTERS -> setMode(Mode.LETTERS)
             KeyCode.EMOJI -> setMode(Mode.EMOJI)
             KeyCode.GLOBE -> switchLanguage(1)
+            KeyCode.MIC -> startVoiceInput()
             KeyCode.EMOJI_PREV -> {
                 emojiPage = (emojiPage - 1 + EmojiData.pageCount) % EmojiData.pageCount
                 rebuild()
@@ -305,7 +327,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
         when (direction) {
             KeyboardView.Flick.RIGHT -> handleSpace()
             KeyboardView.Flick.LEFT -> deleteWord()
-            KeyboardView.Flick.UP -> if (!cancelCorrection() && cfg.minimal) handleEnter()
+            KeyboardView.Flick.UP -> if (!gestureCorrection() && cfg.minimal) handleEnter()
             KeyboardView.Flick.DOWN -> setMode(if (mode == Mode.NUMBERS) Mode.LETTERS else Mode.NUMBERS)
         }
     }
@@ -313,6 +335,11 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
     override fun onKeyLongPress(key: Key): Boolean {
         if (key.code == KeyCode.EMOJI) {
             openPanel()
+            return true
+        }
+        if (key.code == KeyCode.TO_NUMBERS) {
+            // долгое нажатие на «123» — смайлы (если кнопка смайлов убрана или заменена)
+            setMode(Mode.EMOJI)
             return true
         }
         return false
@@ -325,6 +352,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
     private fun inputConnection(): InputConnection? {
         val ic = currentInputConnection ?: return null
         if (cfg.underlineWord) ic.finishComposingText()
+        invalidateText()
         return ic
     }
 
@@ -354,8 +382,13 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
         sendDownUpKeyEvents(if (direction > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
     }
 
-    /** Свайп вверх: отменяет исправление T9 — уже применённое или ещё предстоящее. */
-    private fun cancelCorrection(): Boolean {
+    /**
+     * Свайп вверх. По порядку:
+     * 1) только что применённое исправление T9 → вернуть написанное слово;
+     * 2) слово печатается прямо сейчас и вот-вот будет исправлено → отменить исправление;
+     * 3) слово под курсором (где бы ни стоял курсор) → применить/переключить запомненное исправление.
+     */
+    private fun gestureCorrection(): Boolean {
         val ic = inputConnection() ?: return false
         lastCorrection?.let { (orig, corr) ->
             lastCorrection = null
@@ -371,14 +404,85 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
             }
         }
         val word = currentWord(ic)
-        if (word.isNotEmpty() && cfg.autoCorrect && allowCorrections && lastGlide == null &&
-            word != skipCorrectionWord && engine.autoCorrection(lang, word) != null
+        val typingNow = SystemClock.uptimeMillis() - lastLetterTime < 4000
+        if (typingNow && word.isNotEmpty() && cfg.autoCorrect && allowCorrections &&
+            lastGlide == null && word != skipCorrectionWord
         ) {
-            skipCorrectionWord = word
-            refreshSuggestionsNow()
-            return true
+            val prev = lastWordOf(textBefore(ic).dropLast(word.length))
+            if (engine.autoCorrection(lang, word, cfg.autoCorrectStrength, prev) != null) {
+                skipCorrectionWord = word
+                refreshSuggestionsNow()
+                return true
+            }
         }
-        return false
+        return toggleWordCorrection(ic)
+    }
+
+    private fun caseLike(w: String, like: String): String = when {
+        like.length > 1 && like.all { !it.isLetter() || it.isUpperCase() } -> w.uppercase(lang.locale)
+        like.isNotEmpty() && like[0].isUpperCase() -> w.replaceFirstChar { it.titlecase(lang.locale) }
+        else -> w
+    }
+
+    /** Заменяет слово под курсором (или слово слева от курсора после пробела) на запомненное исправление. */
+    private fun toggleWordCorrection(ic: InputConnection): Boolean {
+        if (!allowCorrections || selStart != selEnd) return false
+        val before = ic.getTextBeforeCursor(64, 0)?.toString() ?: return false
+        val after = ic.getTextAfterCursor(64, 0)?.toString() ?: ""
+        val touches = before.isNotEmpty() && isWordChar(before.last())
+        var start: Int
+        var afterLen = 0
+        var trailing = ""
+        if (touches) {
+            start = before.length
+            while (start > 0 && isWordChar(before[start - 1])) start--
+            while (afterLen < after.length && isWordChar(after[afterLen])) afterLen++
+        } else {
+            var i = before.length
+            while (i > 0 && before[i - 1].isWhitespace()) i--
+            if (i == 0 || !isWordChar(before[i - 1])) return false
+            trailing = before.substring(i)
+            start = i
+            while (start > 0 && isWordChar(before[start - 1])) start--
+        }
+        val raw = if (touches) before.substring(start) + after.substring(0, afterLen)
+        else before.substring(start, before.length - trailing.length)
+        val word = raw.trimStart('\'', '’')
+        start += raw.length - word.length
+        if (word.length < 2) return false
+        val lc = word.lowercase(lang.locale)
+        val prev = lastWordOf(before.substring(0, start))
+        val alt = DictionaryManager.correctionFor(lang.code, lc)
+            ?: engine.autoCorrection(lang, word, Level.L, prev)?.lowercase(lang.locale)
+            ?: return false
+        if (alt == lc) return false
+        val replacement = caseLike(alt, word)
+        ic.beginBatchEdit()
+        ic.deleteSurroundingText(before.length - start, if (touches) afterLen else 0)
+        ic.commitText(if (touches) replacement else replacement + trailing, 1)
+        ic.endBatchEdit()
+        invalidateText()
+        DictionaryManager.rememberCorrection(lang.code, lc, alt, true)
+        lastAutoSpace = false
+        lastCorrection = null
+        afterEdit()
+        return true
+    }
+
+    /** Переключается на голосовой ввод (системный голосовой набор), если он установлен. */
+    private fun startVoiceInput() {
+        val imm = getSystemService(InputMethodManager::class.java) ?: return
+        try {
+            for (info in imm.enabledInputMethodList) {
+                if (info.packageName == packageName) continue
+                val voice = imm.getEnabledInputMethodSubtypeList(info, true)
+                    .firstOrNull { it.mode.equals("voice", ignoreCase = true) } ?: continue
+                switchInputMethod(info.id, voice)
+                return
+            }
+        } catch (_: Exception) {
+        }
+        imm.showInputMethodPicker()
     }
 
     private fun switchLanguage(direction: Int) {
@@ -394,14 +498,25 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
 
     private fun isWordChar(c: Char) = Character.isLetter(c) || c == '\'' || c == '’'
 
+    private fun invalidateText() {
+        cachedBefore = null
+        cachedAfter = null
+    }
+
+    private fun textBefore(ic: InputConnection): String =
+        cachedBefore ?: (ic.getTextBeforeCursor(96, 0)?.toString() ?: "").also { cachedBefore = it }
+
+    private fun textAfter(ic: InputConnection): String =
+        cachedAfter ?: (ic.getTextAfterCursor(8, 0)?.toString() ?: "").also { cachedAfter = it }
+
     private fun currentWord(ic: InputConnection): String {
-        if (!ic.getSelectedText(0).isNullOrEmpty()) return ""
-        val before = ic.getTextBeforeCursor(48, 0) ?: return ""
+        if (selStart != selEnd) return ""
+        val before = textBefore(ic)
         var i = before.length
         while (i > 0 && isWordChar(before[i - 1])) i--
-        val word = before.subSequence(i, before.length).toString().trimStart('\'', '’')
-        val after = ic.getTextAfterCursor(1, 0)
-        if (!after.isNullOrEmpty() && isWordChar(after[0])) return ""
+        val word = before.substring(i).trimStart('\'', '’')
+        val after = textAfter(ic)
+        if (after.isNotEmpty() && isWordChar(after[0])) return ""
         return word
     }
 
@@ -453,6 +568,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
         } else text
         lastAutoSpace = false
         lastCorrection = null
+        if (out.isNotEmpty() && out[0].isLetter()) lastLetterTime = SystemClock.uptimeMillis()
         ic.commitText(out, 1)
         consumeOneShotShift()
         afterEdit()
@@ -486,13 +602,31 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
             learn(word, null, 2)
             return word
         }
-        val corrected = engine.autoCorrection(lang, word) ?: return word
+        val prev = lastWordOf(textBefore(ic).dropLast(word.length))
+        val corrected = engine.autoCorrection(lang, word, cfg.autoCorrectStrength, prev)
+        if (corrected == null) {
+            rememberPending(word, prev)
+            return word
+        }
         ic.beginBatchEdit()
         ic.deleteSurroundingText(word.length, 0)
         ic.commitText(corrected, 1)
         ic.endBatchEdit()
+        invalidateText()
         lastCorrection = word to corrected
+        DictionaryManager.rememberCorrection(
+            lang.code, word.lowercase(lang.locale), corrected.lowercase(lang.locale), true,
+        )
         return corrected
+    }
+
+    /** Если у слова есть вероятное исправление, но оно не применено — запоминаем его для жеста. */
+    private fun rememberPending(word: String, prev: String?) {
+        if (!allowCorrections || word.length < 3) return
+        val alt = engine.autoCorrection(lang, word, Level.L, prev) ?: return
+        DictionaryManager.rememberCorrection(
+            lang.code, word.lowercase(lang.locale), alt.lowercase(lang.locale), false,
+        )
     }
 
     private fun handleSpace() {
@@ -523,7 +657,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
         val word = currentWord(ic)
         if (word.isNotEmpty() && !wasGlide) {
             val prev = lastWordOf(before.dropLast(word.length))
-            val finalWord = if (cfg.autoCorrect && allowCorrections) applyAutoCorrect(ic) else word
+            val finalWord = if (cfg.autoCorrect && allowCorrections) applyAutoCorrect(ic) else word.also { rememberPending(it, prev) }
             learn(finalWord, prev)
         }
         ic.commitText(" ", 1)
@@ -709,17 +843,19 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
     }
 
     private fun afterEdit() {
+        invalidateText()
         updateShiftFromContext()
         refreshSuggestions()
     }
 
     private fun refreshSuggestions() {
         uiHandler.removeCallbacks(refreshRunnable)
-        uiHandler.postDelayed(refreshRunnable, 8)
+        uiHandler.postDelayed(refreshRunnable, 12)
     }
 
     private fun refreshSuggestionsNow() {
         val tb = toolbarView ?: return
+        val seq = ++suggestSeq
         if (!cfg.showSuggestions) {
             tb.strip = SuggestionStrip.EMPTY
             return
@@ -735,13 +871,21 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
         }
         val word = currentWord(ic)
         if (skipCorrectionWord != null && word != skipCorrectionWord) skipCorrectionWord = null
-        tb.strip = when {
-            word.isNotEmpty() -> engine.suggest(lang, word, cfg.autoCorrect && word != skipCorrectionWord, cfg.predictive)
-            cfg.predictive -> {
-                val before = ic.getTextBeforeCursor(64, 0)?.toString() ?: ""
-                engine.predict(lang, lastWordOf(before), shift != Shift.OFF)
+        val prev = lastWordOf(textBefore(ic).dropLast(word.length))
+        val capitalize = shift != Shift.OFF
+        val strength = if (cfg.autoCorrect && word != skipCorrectionWord) cfg.autoCorrectStrength else null
+        val l = lang
+        val predictive = cfg.predictive
+        try {
+            suggestExecutor.execute {
+                val strip = when {
+                    word.isNotEmpty() -> engine.suggest(l, word, strength, predictive, prev)
+                    predictive -> engine.predict(l, prev, capitalize)
+                    else -> SuggestionStrip.EMPTY
+                }
+                uiHandler.post { if (seq == suggestSeq) toolbarView?.strip = strip }
             }
-            else -> SuggestionStrip.EMPTY
+        } catch (_: RejectedExecutionException) {
         }
     }
 
@@ -763,7 +907,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
         val capFlags = info.inputType and (InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
             InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS)
         if (capFlags != 0) return ic.getCursorCapsMode(info.inputType) != 0
-        val before = ic.getTextBeforeCursor(4, 0)?.toString() ?: return false
+        val before = textBefore(ic).takeLast(4)
         if (before.isEmpty() || before.last() == '\n') return true
         val t = before.trimEnd(' ')
         if (t.isEmpty()) return true

@@ -24,6 +24,7 @@ object DictionaryManager {
     private val loading: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val userWords = ConcurrentHashMap<String, ConcurrentHashMap<String, Int>>()
     private val bigrams = ConcurrentHashMap<String, ConcurrentHashMap<String, ConcurrentHashMap<String, Int>>>()
+    private val corrections = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
     @Synchronized
@@ -52,6 +53,7 @@ object DictionaryManager {
         for ((w1, w2, c) in db.loadBigrams(code)) {
             bg.getOrPut(w1) { ConcurrentHashMap() }[w2] = c
         }
+        corrections[code] = ConcurrentHashMap(db.loadCorrections(code))
         lists[code] = list
         userWords[code] = uw
         bigrams[code] = bg
@@ -83,6 +85,25 @@ object DictionaryManager {
 
     fun wordList(code: String): WordList = lists[code] ?: WordList.EMPTY
     fun userWords(code: String): Map<String, Int> = userWords[code] ?: emptyMap()
+
+    /** Сколько раз пользователь писал [word] после [prev]. */
+    fun followCount(code: String, prev: String, word: String): Int =
+        bigrams[code]?.get(prev)?.get(word) ?: 0
+
+    /** Запомненное исправление для слова (в нижнем регистре): во что его менять. */
+    fun correctionFor(code: String, shownLc: String): String? = corrections[code]?.get(shownLc)
+
+    /** Запоминает пару «слово → исправление»; при [bothWays] и обратную, чтобы жест переключал туда-обратно. */
+    fun rememberCorrection(code: String, shownLc: String, altLc: String, bothWays: Boolean) {
+        if (!::appContext.isInitialized || shownLc == altLc) return
+        val map = corrections.getOrPut(code) { ConcurrentHashMap() }
+        map[shownLc] = altLc
+        if (bothWays) map[altLc] = shownLc
+        executor.execute {
+            db.setCorrection(code, shownLc, altLc)
+            if (bothWays) db.setCorrection(code, altLc, shownLc)
+        }
+    }
 
     fun nextWords(code: String, prev: String, limit: Int): List<String> =
         bigrams[code]?.get(prev)?.entries
@@ -116,6 +137,7 @@ object DictionaryManager {
     fun clearUserData() {
         userWords.values.forEach { it.clear() }
         bigrams.values.forEach { it.clear() }
+        corrections.values.forEach { it.clear() }
         executor.execute {
             db.clearAll()
             main.post { listeners.forEach { it() } }

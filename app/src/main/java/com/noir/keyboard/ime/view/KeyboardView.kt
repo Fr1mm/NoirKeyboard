@@ -7,6 +7,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
+import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Handler
@@ -128,6 +129,7 @@ class KeyboardView(context: Context) : View(context) {
     private val glideChars = StringBuilder()
     private var lastGlideKey: Key? = null
     private var popup: Popup? = null
+    private val dirty = Rect()
 
     private val longPressRunnable = Runnable { onLongPress() }
     private val repeatRunnable = object : Runnable {
@@ -205,6 +207,7 @@ class KeyboardView(context: Context) : View(context) {
         languageCodes = codes
         currentLanguage = current
         layout = newLayout
+        for (row in newLayout.rows) for (k in row.keys) if (k.isLetter) k.upper = k.label.uppercase(locale)
         resetTouch()
         computeKeyRects()
         updateShimmer()
@@ -228,9 +231,9 @@ class KeyboardView(context: Context) : View(context) {
     private fun computeKeyRects() {
         val l = layout ?: return
         if (width == 0) return
-        val unit = (width - sideInset * 2) / l.units
         var top = dp(2f)
         for (row in l.rows) {
+            val unit = (width - sideInset * 2) / (row.units ?: l.units)
             var x = sideInset + row.leftPad * unit
             for (k in row.keys) {
                 k.rect.set(x, top, x + k.weight * unit, top + rowHeight)
@@ -334,7 +337,8 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun drawKey(c: Canvas, k: Key) {
         val r = k.rect
-        val pressed = k === downKey && popup == null && !gliding
+        // при жесте (палец сдвинулся) клавишу не подсвечиваем
+        val pressed = k === downKey && popup == null && !gliding && (!moved || cursorMode)
         if (k.code == KeyCode.SPACE) {
             fillPaint.color = if (pressed) SPACE_PRESSED else SPACE_BG
             c.drawRoundRect(r.left + dp(3f), r.top + dp(7f), r.right - dp(3f), r.bottom - dp(7f), dp(6f), dp(6f), fillPaint)
@@ -359,6 +363,7 @@ class KeyboardView(context: Context) : View(context) {
             KeyCode.DELETE -> icons.draw(c, IconPaths.BACKSPACE, cx, cy, iconSize, FUNC)
             KeyCode.ENTER -> icons.draw(c, IconPaths.ENTER, cx, cy, iconSize * 1.1f, FUNC)
             KeyCode.EMOJI -> icons.draw(c, IconPaths.EMOJI, cx, cy, iconSize, FUNC)
+            KeyCode.MIC -> icons.draw(c, IconPaths.MIC, cx, cy, iconSize * 1.05f, FUNC)
             KeyCode.GLOBE -> icons.draw(c, IconPaths.GLOBE, cx, cy, iconSize, FUNC)
             KeyCode.CHAR -> {
                 val size = when {
@@ -373,7 +378,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun displayLabel(k: Key): String =
-        if (k.isLetter && (shiftState != 0 || !caseAware)) k.label.uppercase(locale) else k.label
+        if (k.isLetter && (shiftState != 0 || !caseAware)) k.upper else k.label
 
     private fun drawLabel(c: Canvas, text: String, cx: Float, cy: Float, size: Float, color: Int, tf: Typeface) {
         textPaint.typeface = tf
@@ -543,10 +548,10 @@ class KeyboardView(context: Context) : View(context) {
         listener?.onKeyPressed(k)
         when {
             k.code == KeyCode.DELETE -> uiHandler.postDelayed(repeatRunnable, 400)
-            k.popup.isNotEmpty() || k.code == KeyCode.EMOJI || k.code == KeyCode.SPACE ->
+            k.popup.isNotEmpty() || k.code == KeyCode.EMOJI || k.code == KeyCode.TO_NUMBERS || k.code == KeyCode.SPACE ->
                 uiHandler.postDelayed(longPressRunnable, if (k.code == KeyCode.SPACE) spaceHoldMs else longPressMs)
         }
-        invalidate()
+        invalidateKey(k)
     }
 
     private fun movePointer(x: Float, y: Float) {
@@ -565,6 +570,7 @@ class KeyboardView(context: Context) : View(context) {
         if (!moved && hypot(x - downX, y - downY) > touchSlop) {
             moved = true
             uiHandler.removeCallbacks(longPressRunnable)
+            invalidateKey(k)
         }
         if (k.code == KeyCode.SPACE) {
             if (cursorMode) {
@@ -594,7 +600,7 @@ class KeyboardView(context: Context) : View(context) {
                 gliding = true
             }
         }
-        if (moved) invalidate()
+        if (gliding) invalidate()
     }
 
     private fun finishPointer(forceTap: Boolean) {
@@ -602,37 +608,61 @@ class KeyboardView(context: Context) : View(context) {
         uiHandler.removeCallbacks(repeatRunnable)
         val k = downKey
         val p = popup
+        val wasGliding = gliding
+        val cursorWasOn = cursorMode
         if (k != null) {
             when {
                 p != null -> p.items.getOrNull(p.selected)?.let { listener?.onPopupText(it) }
                 longPressed -> Unit
-                k.code == KeyCode.DELETE -> if (!repeating) listener?.onKey(k)
-                k.code == KeyCode.SPACE -> if (!spaceSwiped) listener?.onKey(k)
+                k.code == KeyCode.DELETE -> when {
+                    repeating -> Unit
+                    moved -> handleGesture(k)
+                    else -> listener?.onKey(k)
+                }
+                k.code == KeyCode.SPACE -> when {
+                    spaceSwiped -> Unit
+                    moved && detectFlick() == Flick.UP -> listener?.onFlick(Flick.UP)
+                    else -> listener?.onKey(k)
+                }
                 forceTap -> listener?.onKey(k)
-                moved && layout?.mode == Mode.LETTERS -> handleGesture(k)
+                moved -> handleGesture(k)
                 else -> listener?.onKey(k)
             }
         }
         resetTouch()
-        invalidate()
+        if (wasGliding || p != null || cursorWasOn) invalidate() else if (k != null) invalidateKey(k) else invalidate()
     }
 
-    private fun handleGesture(k: Key) {
+    private fun invalidateKey(k: Key) {
+        k.rect.roundOut(dirty)
+        val pad = dp(6f).toInt()
+        dirty.inset(-pad, -pad)
+        invalidate(dirty)
+    }
+
+    /** Определяет быстрый прямой свайп (влево/вправо/вверх/вниз) независимо от клавиши, с которой он начат. */
+    private fun detectFlick(): Flick? {
         val dx = lastX - downX
         val dy = lastY - downY
         val adx = abs(dx)
         val ady = abs(dy)
         val dt = SystemClock.uptimeMillis() - downTime
         val straight = pathLength > 0 && hypot(dx, dy) / pathLength > 0.85f
-        val fast = dt < 350
+        if (dt >= 350 || !straight) return null
         val hThreshold = if (dx < 0) width * leftFraction else swipeThreshold
-        if (fast && straight && adx > hThreshold && ady < adx * 0.6f && (dx < 0 || rightFlick)) {
-            listener?.onFlick(if (dx > 0) Flick.RIGHT else Flick.LEFT)
-            return
+        if (adx > hThreshold && ady < adx * 0.6f && (dx < 0 || rightFlick)) {
+            return if (dx > 0) Flick.RIGHT else Flick.LEFT
         }
         val vThreshold = rowHeight * (if (dy < 0) upRows else 1.2f)
-        if (fast && straight && ady > vThreshold && adx < ady * 0.6f && (dy < 0 || downFlick)) {
-            listener?.onFlick(if (dy < 0) Flick.UP else Flick.DOWN)
+        if (ady > vThreshold && adx < ady * 0.6f && (dy < 0 || downFlick)) {
+            return if (dy < 0) Flick.UP else Flick.DOWN
+        }
+        return null
+    }
+
+    private fun handleGesture(k: Key) {
+        detectFlick()?.let {
+            listener?.onFlick(it)
             return
         }
         if (glide && gliding && glideChars.length >= 2) {
@@ -653,7 +683,7 @@ class KeyboardView(context: Context) : View(context) {
             invalidate()
             return
         }
-        if (k.code == KeyCode.EMOJI) {
+        if (k.code == KeyCode.EMOJI || k.code == KeyCode.TO_NUMBERS) {
             if (listener?.onKeyLongPress(k) == true) longPressed = true
             return
         }
