@@ -37,6 +37,9 @@ data class KeyboardConfig(
     val labelSize: Level,
     val showMiddleRow: Boolean,
     val extraKey: ExtraKey,
+    val bgColor: Int,
+    val textColor: Int,
+    val pressedColor: Int,
     val middleRowShimmer: Boolean,
     val swipeLength: Level,
     val longPressTime: Level,
@@ -83,6 +86,9 @@ class Prefs(context: Context) {
     var labelSize by EnumPref("label_size", Level.M, Level.values())
     var showMiddleRow by BoolPref("show_middle_row", false)
     var extraKey by EnumPref("extra_key", ExtraKey.EMOJI, ExtraKey.values())
+    var bgColor by IntPref("color_bg", DEFAULT_BG)
+    var textColor by IntPref("color_text", DEFAULT_TEXT)
+    var pressedColor by IntPref("color_pressed", DEFAULT_PRESSED)
     var middleRowShimmer by BoolPref("middle_row_shimmer", false)
 
     // ЖЕСТЫ
@@ -165,6 +171,9 @@ class Prefs(context: Context) {
         labelSize = labelSize,
         showMiddleRow = showMiddleRow,
         extraKey = extraKey,
+        bgColor = bgColor,
+        textColor = textColor,
+        pressedColor = pressedColor,
         middleRowShimmer = middleRowShimmer,
         swipeLength = swipeLength,
         longPressTime = longPressTime,
@@ -228,6 +237,9 @@ class Prefs(context: Context) {
 
     companion object {
         const val FILE = "noir_keyboard_settings"
+        const val DEFAULT_BG = 0xFF000000.toInt()
+        const val DEFAULT_TEXT = 0xFFE6E6E6.toInt()
+        const val DEFAULT_PRESSED = 0xFF262626.toInt()
         const val DEFAULT_LANGUAGES = "ru,en"
         private const val KEY_LANGUAGES = "languages"
         private const val KEY_CURRENT = "current_language"

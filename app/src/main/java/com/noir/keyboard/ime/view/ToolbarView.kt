@@ -9,6 +9,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
+import androidx.core.graphics.ColorUtils
 import com.noir.keyboard.core.dict.SuggestionStrip
 
 /** Верхняя строка: «•••» (меню разделов), три подсказки-«таблетки», «<» для закрытия панели. */
@@ -45,6 +46,14 @@ class ToolbarView(context: Context) : View(context) {
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val rect = RectF()
     private var pressedSlot = -1
+    private var cBg = 0xFF000000.toInt()
+    private var cText = 0xFFE6E6E6.toInt()
+
+    fun applyColors(bg: Int, text: Int) {
+        cBg = bg
+        cText = text
+        invalidate()
+    }
 
     private val dotsRight: Float get() = dp(6f) + barHeight * 0.95f
     private val closeLeft: Float get() = width - barHeight * 1.2f
@@ -63,18 +72,18 @@ class ToolbarView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(0xFF000000.toInt())
+        canvas.drawColor(cBg)
         val h = height.toFloat()
         val cy = h / 2f
 
         paint.style = Paint.Style.FILL
-        paint.color = if (panelOpen) 0xFFFFFFFF.toInt() else 0xFFCFCFCF.toInt()
+        paint.color = if (panelOpen) cText else ColorUtils.blendARGB(cBg, cText, 0.85f)
         for (k in 0..2) canvas.drawCircle(dp(14f) + k * dp(11f), cy, dp(3.4f), paint)
 
         if (panelOpen) {
             val cx = width - h * 0.6f
             val s = h * 0.16f
-            paint.color = 0xFFCFCFCF.toInt()
+            paint.color = ColorUtils.blendARGB(cBg, cText, 0.85f)
             paint.strokeWidth = dp(2.5f)
             paint.strokeCap = Paint.Cap.ROUND
             canvas.drawLine(cx + s * 0.5f, cy - s, cx - s * 0.5f, cy, paint)
@@ -86,12 +95,12 @@ class ToolbarView(context: Context) : View(context) {
         for (i in 0 until 3) {
             val word = strip.slots.getOrNull(i) ?: continue
             pill(i, rect)
-            paint.color = if (i == pressedSlot) 0xFF2E2E2E.toInt() else 0xFF1C1C1C.toInt()
+            paint.color = ColorUtils.blendARGB(cBg, cText, if (i == pressedSlot) 0.22f else 0.10f)
             val r = rect.height() / 2f
             canvas.drawRoundRect(rect, r, r, paint)
             val highlighted = i == strip.highlighted
             textPaint.typeface = if (highlighted) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            textPaint.color = if (highlighted) 0xFFFFFFFF.toInt() else 0xFFE0E0E0.toInt()
+            textPaint.color = if (highlighted) cText else ColorUtils.blendARGB(cBg, cText, 0.9f)
             val text = TextUtils.ellipsize(word, textPaint, rect.width() - dp(24f), TextUtils.TruncateAt.END).toString()
             canvas.drawText(text, rect.centerX(), rect.centerY() - (textPaint.ascent() + textPaint.descent()) / 2f, textPaint)
         }

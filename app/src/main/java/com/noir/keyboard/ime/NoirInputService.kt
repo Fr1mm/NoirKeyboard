@@ -151,7 +151,7 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        window?.window?.navigationBarColor = Color.BLACK
+        window?.window?.navigationBarColor = cfg.bgColor
         selStart = maxOf(0, info.initialSelStart)
         selEnd = maxOf(0, info.initialSelEnd)
         invalidateText()
@@ -205,6 +205,10 @@ class NoirInputService : InputMethodService(), KeyboardView.Listener, ToolbarVie
 
     private fun rebuild() {
         val kb = keyboardView ?: return
+        rootView?.setBackgroundColor(cfg.bgColor)
+        window?.window?.navigationBarColor = cfg.bgColor
+        toolbarView?.applyColors(cfg.bgColor, cfg.textColor)
+        panelView?.applyColors(cfg.bgColor, cfg.textColor)
         val layout = KeyboardBuilder.build(mode, lang, cfg, emojiPage)
         kb.configure(cfg, layout, lang.locale, languages.map { it.code.uppercase() }, langIndex)
         kb.shiftState = shift.ordinal

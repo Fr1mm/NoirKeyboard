@@ -72,6 +72,7 @@ fun AppearanceScreen(s: SettingsState, onBack: () -> Unit) {
         ToggleRow(Icons.Filled.TableRows, "Показать средний ряд", null, s.read { showMiddleRow }) { p.showMiddleRow = it }
         ToggleRow(Icons.Filled.AutoAwesome, "Эффект мерцания среднего ряда", null,
             s.read { middleRowShimmer }) { p.middleRowShimmer = it }
+        ColorSection(s)
     }
 }
 

@@ -17,6 +17,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.LinearInterpolator
+import androidx.core.graphics.ColorUtils
 import com.noir.keyboard.core.icons.IconPaths
 import com.noir.keyboard.core.settings.KeyFont
 import com.noir.keyboard.core.settings.KeyboardConfig
@@ -92,6 +93,35 @@ class KeyboardView(context: Context) : View(context) {
                 invalidate()
             }
         }
+
+    // --- цвета (темы) ---
+    private var cBg = BG
+    private var cLabel = LABEL
+    private var cFunc = FUNC
+    private var cPressed = PRESSED
+    private var cSpaceBg = SPACE_BG
+    private var cSpaceText = SPACE_TEXT
+    private var cSpaceActive = SPACE_ACTIVE
+    private var cSpaceDim = SPACE_DIM
+    private var cHint = HINT
+    private var cBand = BAND
+    private var cPopupBg = POPUP_BG
+    private var cPopupSel = POPUP_SEL
+
+    private fun applyColors(bg: Int, text: Int, pressed: Int) {
+        cBg = bg
+        cLabel = text
+        cFunc = ColorUtils.blendARGB(text, bg, 0.25f)
+        cPressed = pressed
+        cSpaceBg = ColorUtils.blendARGB(bg, text, 0.08f)
+        cSpaceText = ColorUtils.blendARGB(bg, text, 0.45f)
+        cSpaceActive = ColorUtils.blendARGB(bg, text, 0.75f)
+        cSpaceDim = ColorUtils.blendARGB(bg, text, 0.28f)
+        cHint = ColorUtils.blendARGB(bg, text, 0.55f)
+        cBand = ColorUtils.blendARGB(bg, text, 0.07f)
+        cPopupBg = ColorUtils.blendARGB(bg, text, 0.16f)
+        cPopupSel = text
+    }
 
     // --- отрисовка ---
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
@@ -206,6 +236,7 @@ class KeyboardView(context: Context) : View(context) {
         this.locale = locale
         languageCodes = codes
         currentLanguage = current
+        applyColors(cfg.bgColor, cfg.textColor, cfg.pressedColor)
         layout = newLayout
         for (row in newLayout.rows) for (k in row.keys) if (k.isLetter) k.upper = k.label.uppercase(locale)
         resetTouch()
@@ -304,7 +335,7 @@ class KeyboardView(context: Context) : View(context) {
     // ------------------------------------------------------------------ drawing
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(BG)
+        canvas.drawColor(cBg)
         val l = layout ?: return
         if (showMiddleRow && l.mode == Mode.LETTERS && l.rows.size > 1) drawMiddleBand(canvas, l.rows[1])
         for (row in l.rows) for (k in row.keys) drawKey(canvas, k)
@@ -319,7 +350,7 @@ class KeyboardView(context: Context) : View(context) {
         val left = sideInset
         val right = width - sideInset
         fillPaint.shader = null
-        fillPaint.color = BAND
+        fillPaint.color = cBand
         c.drawRoundRect(left, top, right, bottom, dp(10f), dp(10f), fillPaint)
         if (shimmer) {
             val w = width * 0.35f
@@ -340,13 +371,13 @@ class KeyboardView(context: Context) : View(context) {
         // при жесте (палец сдвинулся) клавишу не подсвечиваем
         val pressed = k === downKey && popup == null && !gliding && (!moved || cursorMode)
         if (k.code == KeyCode.SPACE) {
-            fillPaint.color = if (pressed) SPACE_PRESSED else SPACE_BG
+            fillPaint.color = if (pressed) cPressed else cSpaceBg
             c.drawRoundRect(r.left + dp(3f), r.top + dp(7f), r.right - dp(3f), r.bottom - dp(7f), dp(6f), dp(6f), fillPaint)
             drawSpaceLabel(c, k)
             return
         }
         if (pressed) {
-            fillPaint.color = PRESSED
+            fillPaint.color = cPressed
             c.drawRoundRect(r.left + dp(2f), r.top + dp(4f), r.right - dp(2f), r.bottom - dp(4f), dp(8f), dp(8f), fillPaint)
         }
         val cx = r.centerX()
@@ -354,26 +385,26 @@ class KeyboardView(context: Context) : View(context) {
         val iconSize = rowHeight * 0.44f * labelScale
         when (k.code) {
             KeyCode.SHIFT -> {
-                icons.draw(c, IconPaths.SHIFT, cx, cy, iconSize, if (shiftState == 0) FUNC else WHITE)
+                icons.draw(c, IconPaths.SHIFT, cx, cy, iconSize, if (shiftState == 0) cFunc else cLabel)
                 if (shiftState == 2) {
-                    fillPaint.color = WHITE
+                    fillPaint.color = cLabel
                     c.drawRect(cx - iconSize * 0.3f, cy + iconSize * 0.58f, cx + iconSize * 0.3f, cy + iconSize * 0.58f + dp(2.5f), fillPaint)
                 }
             }
-            KeyCode.DELETE -> icons.draw(c, IconPaths.BACKSPACE, cx, cy, iconSize, FUNC)
-            KeyCode.ENTER -> icons.draw(c, IconPaths.ENTER, cx, cy, iconSize * 1.1f, FUNC)
-            KeyCode.EMOJI -> icons.draw(c, IconPaths.EMOJI, cx, cy, iconSize, FUNC)
-            KeyCode.MIC -> icons.draw(c, IconPaths.MIC, cx, cy, iconSize * 1.05f, FUNC)
-            KeyCode.GLOBE -> icons.draw(c, IconPaths.GLOBE, cx, cy, iconSize, FUNC)
+            KeyCode.DELETE -> icons.draw(c, IconPaths.BACKSPACE, cx, cy, iconSize, cFunc)
+            KeyCode.ENTER -> icons.draw(c, IconPaths.ENTER, cx, cy, iconSize * 1.1f, cFunc)
+            KeyCode.EMOJI -> icons.draw(c, IconPaths.EMOJI, cx, cy, iconSize, cFunc)
+            KeyCode.MIC -> icons.draw(c, IconPaths.MIC, cx, cy, iconSize * 1.05f, cFunc)
+            KeyCode.GLOBE -> icons.draw(c, IconPaths.GLOBE, cx, cy, iconSize, cFunc)
             KeyCode.CHAR -> {
                 val size = when {
                     k.isLetter -> rowHeight * 0.48f
                     layout?.mode == Mode.EMOJI -> rowHeight * 0.50f
                     else -> rowHeight * 0.42f
                 } * labelScale
-                drawLabel(c, displayLabel(k), cx, cy, size, LABEL, typeface)
+                drawLabel(c, displayLabel(k), cx, cy, size, cLabel, typeface)
             }
-            else -> drawLabel(c, k.label, cx, cy, rowHeight * 0.30f * labelScale, FUNC, boldTypeface)
+            else -> drawLabel(c, k.label, cx, cy, rowHeight * 0.30f * labelScale, cFunc, boldTypeface)
         }
     }
 
@@ -394,7 +425,7 @@ class KeyboardView(context: Context) : View(context) {
         if (cursorMode && k === downKey) {
             val t = dp(8f)
             val off = dp(36f)
-            fillPaint.color = WHITE
+            fillPaint.color = cLabel
             trianglePath.reset()
             trianglePath.moveTo(r.centerX() - off - t, cy)
             trianglePath.lineTo(r.centerX() - off + t * 0.7f, cy - t)
@@ -420,9 +451,9 @@ class KeyboardView(context: Context) : View(context) {
             textPaint.textAlign = Paint.Align.LEFT
             val pieces = ArrayList<Pair<String, Int>>()
             codes.forEachIndexed { i, code ->
-                if (i > 0) pieces += " · " to SPACE_DIM
+                if (i > 0) pieces += " · " to cSpaceDim
                 val isCurrent = if (codes.size == languageCodes.size) i == currentLanguage else true
-                pieces += code to (if (isCurrent) SPACE_ACTIVE else SPACE_TEXT)
+                pieces += code to (if (isCurrent) cSpaceActive else cSpaceText)
             }
             val total = pieces.sumOf { textPaint.measureText(it.first).toDouble() }.toFloat()
             var x = r.centerX() - total / 2f
@@ -435,7 +466,7 @@ class KeyboardView(context: Context) : View(context) {
             textPaint.textAlign = Paint.Align.CENTER
             if (spaceSwipeForLanguage) {
                 val t = dp(5f)
-                fillPaint.color = SPACE_DIM
+                fillPaint.color = cSpaceDim
                 val lx = r.centerX() - total / 2f - dp(16f)
                 trianglePath.reset()
                 trianglePath.moveTo(lx - t, cy)
@@ -455,7 +486,7 @@ class KeyboardView(context: Context) : View(context) {
         if (k.popup.isNotEmpty()) {
             textPaint.typeface = boldTypeface
             textPaint.textSize = rowHeight * 0.2f
-            textPaint.color = HINT
+            textPaint.color = cHint
             textPaint.textAlign = Paint.Align.RIGHT
             c.drawText(".,", r.right - dp(10f), r.bottom - dp(11f), textPaint)
             textPaint.textAlign = Paint.Align.CENTER
@@ -473,18 +504,18 @@ class KeyboardView(context: Context) : View(context) {
     private fun drawPopup(c: Canvas, p: Popup) {
         val right = p.left + p.cellW * p.items.size
         val bottom = p.top + p.cellH
-        fillPaint.color = POPUP_BG
+        fillPaint.color = cPopupBg
         c.drawRoundRect(p.left - dp(4f), p.top - dp(4f), right + dp(4f), bottom + dp(4f), dp(12f), dp(12f), fillPaint)
         val upper = shiftState != 0 && downKey?.isLetter == true
         p.items.forEachIndexed { i, s ->
             val l = p.left + i * p.cellW
             val selected = i == p.selected
             if (selected) {
-                fillPaint.color = POPUP_SEL
+                fillPaint.color = cPopupSel
                 c.drawRoundRect(l + dp(2f), p.top + dp(2f), l + p.cellW - dp(2f), bottom - dp(2f), dp(9f), dp(9f), fillPaint)
             }
             val text = if (upper) s.uppercase(locale) else s
-            drawLabel(c, text, l + p.cellW / 2f, p.top + p.cellH / 2f, p.cellH * 0.45f, if (selected) BG else LABEL, typeface)
+            drawLabel(c, text, l + p.cellW / 2f, p.top + p.cellH / 2f, p.cellH * 0.45f, if (selected) cBg else cLabel, typeface)
         }
     }
 

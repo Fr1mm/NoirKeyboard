@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
+import androidx.core.graphics.ColorUtils
 import com.noir.keyboard.core.settings.Section
 import kotlin.math.hypot
 
@@ -25,6 +26,15 @@ class PanelView(context: Context) : View(context) {
         letterSpacing = 0.02f
     }
     private var pressed = -1
+    private var cBg = 0xFF000000.toInt()
+    private var cText = 0xFFE6E6E6.toInt()
+
+    fun applyColors(bg: Int, text: Int) {
+        cBg = bg
+        cText = text
+        textPaint.color = text
+        invalidate()
+    }
 
     private fun diameter(): Float = minOf(width * 0.125f, dp(68f))
     private fun rowHeight(): Float = diameter() + dp(46f)
@@ -44,14 +54,14 @@ class PanelView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(0xFF000000.toInt())
+        canvas.drawColor(cBg)
         val d = diameter()
         textPaint.textSize = dp(14f)
         Section.values().forEachIndexed { i, s ->
             val (cx, cy) = center(i)
-            paint.color = if (i == pressed) 0xFFFFFFFF.toInt() else 0xFFD9D9D9.toInt()
+            paint.color = if (i == pressed) ColorUtils.blendARGB(cText, 0xFFFFFFFF.toInt(), 0.5f) else cText
             canvas.drawCircle(cx, cy, d / 2f, paint)
-            icons.draw(canvas, s.iconPath, cx, cy, d * 0.58f, 0xFF000000.toInt())
+            icons.draw(canvas, s.iconPath, cx, cy, d * 0.58f, cBg)
             canvas.drawText(s.title.uppercase(), cx, cy + d / 2f + dp(26f), textPaint)
         }
     }
